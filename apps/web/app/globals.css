@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-display: 'Space Grotesk';
+  --font-mono: 'JetBrains Mono';
+}
+
+body {
+  background-image:
+    radial-gradient(ellipse 60% 40% at 70% -10%, rgba(217, 70, 239, 0.14), transparent),
+    radial-gradient(ellipse 50% 40% at 10% 110%, rgba(34, 211, 238, 0.10), transparent);
+}
+
+.grid-bg {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 44px 44px;
+  -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, black 30%, transparent 75%);
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, black 30%, transparent 75%);
+}
+
+.glass {
+  @apply bg-white/[0.045] backdrop-blur-xl border border-white/10 rounded-2xl;
+}
+
+.gradient-text {
+  @apply bg-gradient-to-r from-fuchsia-400 via-violet-300 to-cyan-300 bg-clip-text text-transparent;
+  background-size: 200% 200%;
+}
+
+.btn-hero {
+  @apply relative inline-flex items-center gap-2 rounded-2xl px-8 py-4 font-semibold text-white
+    bg-gradient-to-r from-fuchsia-600 to-cyan-500 bg-[length:200%_200%]
+    shadow-[0_0_40px_-8px_rgba(217,70,239,0.6)] transition-all duration-300
+    hover:bg-[position:100%_50%] hover:shadow-[0_0_60px_-6px_rgba(34,211,238,0.7)] hover:-translate-y-0.5
+    disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0;
+}
+
+.tab-active {
+  @apply bg-gradient-to-r from-fuchsia-600/30 to-cyan-500/25 border-fuchsia-400/40 text-white;
+}
+
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgba(217, 70, 239, 0.5); }
+  70% { box-shadow: 0 0 0 12px rgba(217, 70, 239, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(217, 70, 239, 0); }
+}
+.pulse-dot {
+  animation: pulse-ring 2s infinite;
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 8px; }
+::-webkit-scrollbar-track { background: transparent; }

@@ -3,13 +3,15 @@ import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import multipart from '@fastify/multipart';
 import { config, groqKey } from './config.js';
-import { store } from './db/store.js';
+import { store, loadStoreFromDb, flushWrites } from './db/store.js';
+import { initDb } from './db/client.js';
 import { executorIsLocal } from './modules/execution/index.js';
 import { ruleBasedParse } from './modules/ai/ruleBased.js';
 import { ingestProblem } from './modules/ai/ingest.js';
 import { problemRoutes } from './routes/problems.js';
 import { submissionRoutes } from './routes/submissions.js';
-import { BEETLE_STATEMENT, validateCuratedHarness } from './seed/curatedBeetle.js';
+import { feedbackRoutes } from './routes/feedback.js';
+import { BEETLE_STATEMENT, CURATED_PROBLEM_ID, validateCuratedHarness } from './seed/curatedBeetle.js';
 
 const app = Fastify({ logger: { transport: undefined, level: 'info' } });
 
@@ -21,17 +23,39 @@ app.get('/api/health', async () => ({
   ok: true,
   executor: executorIsLocal ? 'local-dev' : 'judge0',
   ai: groqKey() ? 'groq (env key)' : 'groq (user keys)',
+  languages: config.availableLanguages,
 }));
+
+// MUST be set BEFORE plugin registration — awaited register() instantiates
+// the route tree, and a root error handler attached afterwards is ignored.
+app.setErrorHandler((err, _req, reply) => {
+  // detect Zod by shape, not name/instanceof — both fail with ESM/CJS module duplication
+  if (Array.isArray((err as { issues?: unknown }).issues)) {
+    const issues = (err as unknown as { issues: { path: (string | number)[]; message: string }[] }).issues;
+    return reply.code(400).send({ error: 'Invalid request', details: issues.map((i) => `${i.path.join('.')}: ${i.message}`) });
+  }
+  const statusCode = (err as { statusCode?: number }).statusCode;
+  app.log.error(err);
+  return reply.code(statusCode && statusCode >= 400 ? statusCode : 500).send({ error: err.message });
+});
 
 await app.register(problemRoutes);
 await app.register(submissionRoutes);
+await app.register(feedbackRoutes);
 
 /** Curated seed: Beetle and Honey with human-written, judge-validated drivers. */
 async function seedCurated() {
-  if (store.listProblems().length > 0) return;
+  if (store.getProblem(CURATED_PROBLEM_ID)) {
+    app.log.info(`[seed] Beetle already persisted (${CURATED_PROBLEM_ID}) — skipping`);
+    return;
+  }
   try {
     const structured = ruleBasedParse(BEETLE_STATEMENT);
-    const { problem, tests } = ingestProblem(structured, { source: 'curated', rawStatement: BEETLE_STATEMENT });
+    const { problem, tests } = ingestProblem(structured, {
+      source: 'curated',
+      rawStatement: BEETLE_STATEMENT,
+      id: CURATED_PROBLEM_ID,
+    });
     store.updateHarness(problem.id, { status: 'generating', languages: {} });
     const harness = await validateCuratedHarness(problem, tests);
     store.updateHarness(problem.id, harness);
@@ -41,23 +65,23 @@ async function seedCurated() {
     app.log.warn({ err }, '[seed] curated problem failed');
   }
 }
-void seedCurated();
 
-app.setErrorHandler((err, _req, reply) => {
-  // duck-type check: instanceof can fail with ESM/CJS module duplication
-  if ((err as { name?: string }).name === 'ZodError' && Array.isArray((err as { issues?: unknown }).issues)) {
-    const issues = (err as unknown as { issues: { path: (string | number)[]; message: string }[] }).issues;
-    return reply.code(400).send({ error: 'Invalid request', details: issues.map((i) => `${i.path.join('.')}: ${i.message}`) });
-  }
-  const statusCode = (err as { statusCode?: number }).statusCode;
+try {
+  await initDb(); // graceful: falls back to in-memory when DATABASE_URL is unset/unreachable
+  await loadStoreFromDb();
+  await app.listen({ port: config.port, host: '0.0.0.0' });
+  app.log.info(`CodePrep API on :${config.port} (executor=${executorIsLocal ? 'local-dev' : 'judge0'}, ai=${groqKey() ? 'groq (env key)' : 'groq (user keys)'}, db=${store.listProblems().length ? 'restored' : 'empty'})`);
+  void seedCurated();
+} catch (err) {
   app.log.error(err);
-  return reply.code(statusCode && statusCode >= 400 ? statusCode : 500).send({ error: err.message });
-});
+  process.exit(1);
+}
 
-app
-  .listen({ port: config.port, host: '0.0.0.0' })
-  .then(() => app.log.info(`CodePrep API on :${config.port} (executor=${executorIsLocal ? 'local-dev' : 'judge0'}, ai=${groqKey() ? 'groq (env key)' : 'groq (user keys)'})`))
-  .catch((err) => {
-    app.log.error(err);
-    process.exit(1);
+// Drain pending write-through upserts before exiting (tsx watch restarts too).
+for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(sig, async () => {
+    await flushWrites();
+    await app.close();
+    process.exit(0);
   });
+}

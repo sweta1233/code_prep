@@ -6,8 +6,9 @@ import { useRouter } from 'next/navigation';
 import Editor from '@monaco-editor/react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
-import { getGroqKey, getProblem, rebuildEnrichment, rebuildHarness, runSubmission, ApiError, type ProblemResponse, type SubmissionResponse } from '@/lib/api';
-import { useApiHealth } from '@/lib/useApiHealth';
+import FeedbackSupport from './FeedbackSupport';
+import { getProblem, rebuildEnrichment, rebuildHarness, runSubmission, ApiError, type ProblemResponse, type SubmissionResponse } from '@/lib/api';
+import { useApiHealth, useAvailableLanguages } from '@/lib/useApiHealth';
 
 const LANGUAGES = [
   { key: 'cpp17', label: 'C++17', monaco: 'cpp' },
@@ -51,6 +52,18 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
   const router = useRouter();
   const [data, setData] = useState<ProblemResponse | null>(null);
   const [lang, setLang] = useState<(typeof LANGUAGES)[number]['key']>('cpp17');
+  // Hide languages the server can't run (e.g. Java on local Docker Desktop).
+  const available = useAvailableLanguages();
+  const visibleLanguages = useMemo(
+    () => (available ? LANGUAGES.filter((l) => available.includes(l.key)) : [...LANGUAGES]),
+    [available],
+  );
+  useEffect(() => {
+    if (available && !available.includes(lang)) {
+      const first = visibleLanguages[0];
+      if (first) setLang(first.key);
+    }
+  }, [available, lang, visibleLanguages]);
   const [style, setStyle] = useState<'stdin' | 'function'>('stdin');
   const [code, setCode] = useState('');
   const [running, setRunning] = useState<'run' | 'submit' | null>(null);
@@ -62,6 +75,9 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
   const [splitPct, setSplitPct] = useState(40);
   const [resultH, setResultH] = useState(300);
   const dragAxis = useRef<'x' | 'y' | null>(null);
+  // mirror of dragAxis as state so the results panel can drop its spring
+  // animation *while* dragging (a spring makes manual resize feel laggy/dead)
+  const [dragging, setDragging] = useState<'x' | 'y' | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
   // separate buffer per (language, style) so switching never loses work
@@ -93,12 +109,15 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
     setCode(next);
   };
 
-  // retry the solve() driver build using the visitor's stored Groq key
+  // retry the solve() driver build — the server uses our stored key, falling
+  // back to the key saved with the problem at creation. Only if BOTH are
+  // missing does it answer API_KEY_REQUIRED — then send the visitor to the panel.
+  const needsKey = (e: unknown) => {
+    const code = (e as ApiError).code;
+    return code === 'API_KEY_REQUIRED' || code === 'INVALID_API_KEY' || code === 'PARSE_FAILED_NEEDS_KEY';
+  };
+
   const retryHarness = async () => {
-    if (!getGroqKey()) {
-      router.push('/?addkey=1');
-      return;
-    }
     try {
       await rebuildHarness(problemId);
       toast.success('Rebuilding solve() driver…');
@@ -109,21 +128,25 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
         },
       );
     } catch (e) {
+      if (needsKey(e)) {
+        router.push('/?addkey=1');
+        return;
+      }
       toast.error((e as Error).message);
     }
   };
 
-  // re-run the derived-hidden-test cross-validation with the stored Groq key
+  // re-run the derived-hidden-test cross-validation (same key fallback)
   const retryEnrichment = async () => {
-    if (!getGroqKey()) {
-      router.push('/?addkey=1');
-      return;
-    }
     try {
       await rebuildEnrichment(problemId);
       toast.success('Deriving hidden tests…');
       setData((d) => (d && { ...d, problem: { ...d.problem, enrichment: { status: 'running' as const, added: 0 } } }));
     } catch (e) {
+      if (needsKey(e)) {
+        router.push('/?addkey=1');
+        return;
+      }
       toast.error((e as Error).message);
     }
   };
@@ -186,6 +209,7 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
   const startDrag = useCallback((axis: 'x' | 'y') => (e: React.MouseEvent) => {
     e.preventDefault();
     dragAxis.current = axis;
+    setDragging(axis);
     document.body.style.cursor = axis === 'x' ? 'col-resize' : 'row-resize';
     document.body.style.userSelect = 'none';
   }, []);
@@ -206,6 +230,7 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
     };
     const onMouseUp = () => {
       dragAxis.current = null;
+      setDragging(null);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
     };
@@ -322,6 +347,7 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
           Code<span className="gradient-text">Prep</span>
         </Link>
         <div className="flex items-center gap-3 text-xs text-slate-400">
+          <FeedbackSupport small />
           <HealthDot />
           {result?.mock && (
             <span className="hidden rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-amber-300 sm:inline">
@@ -370,7 +396,6 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
               {(() => {
                 const example = data.testCases.filter((t) => t.origin === 'example').length;
                 const oracle = data.testCases.filter((t) => t.origin === 'oracle').length;
-                const variant = data.testCases.filter((t) => t.origin === 'variant').length;
                 return (
                   <>
                     <span
@@ -381,15 +406,15 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
                     </span>
                     <span
                       className="rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-xs text-violet-300"
-                      title="Cross-verified hidden tests: two independently generated AI solutions agreed on the output through the real judge."
+                      title={
+                        data.problem.enrichment?.oracle === 'user-reference'
+                          ? 'Hidden tests minted by the reference solution the creator pasted — validated against every statement example through the real judge, then run on fresh candidate inputs. No AI involved.'
+                          : data.problem.enrichment?.oracle === 'single-solver'
+                          ? 'One independently generated AI solution reproduced every statement example through the real judge; the second failed to RUN (an error, not a wrong answer), so hidden tests were minted from the one validated oracle — same trust level as a pasted reference.'
+                          : 'Cross-verified hidden tests: two independently generated AI solutions agreed on the output through the real judge.'
+                      }
                     >
                       🧪 {oracle} derived ✓
-                    </span>
-                    <span
-                      className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-xs text-sky-300"
-                      title="Deterministic parser-robustness variants: the statement examples re-emitted with different trailing whitespace (only when the input model is whitespace-insensitive) — expected output unchanged, catches fragile parsing."
-                    >
-                      🛡 {variant} robustness
                     </span>
                     <span className="rounded-lg border border-white/10 px-2.5 py-1 text-xs text-slate-400">
                       = {data.testCases.length} trusted
@@ -405,12 +430,27 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
               )}
             </div>
             <p className="mt-2 text-[11px] text-slate-500">
-              A verdict only counts tests we can <span className="text-emerald-400">trust</span>: <span className="text-emerald-400">statement</span> examples are ground truth, <span className="text-violet-400">derived</span> tests enter only when two independent AI solutions agree through the judge, and <span className="text-sky-400">robustness</span> variants re-test the examples with different trailing whitespace.
+              {data.problem.hasReference ? (
+                <>A verdict only counts tests we can <span className="text-emerald-400">trust</span>: <span className="text-emerald-400">statement</span> examples are ground truth, and <span className="text-violet-400">derived</span> tests here come from <span className="text-violet-400">the reference solution pasted at creation</span> — validated on every example through the judge, then run on fresh candidate inputs (no AI).</>
+              ) : (
+                <>A verdict only counts tests we can <span className="text-emerald-400">trust</span>: <span className="text-emerald-400">statement</span> examples are ground truth, and <span className="text-violet-400">derived</span> tests enter only when two independent AI solutions agree through the judge.</>
+              )}
             </p>
+            {!data.problem.enrichment && (
+              <div className="mt-1 text-[11px]">
+                <span className="text-slate-500">hidden tests have not been derived for this problem yet</span>
+                <button
+                  onClick={retryEnrichment}
+                  className="ml-2 text-cyan-300 underline underline-offset-2 hover:text-cyan-200"
+                >
+                  ↻ derive now
+                </button>
+              </div>
+            )}
             {(data.problem.enrichment?.status === 'done' || data.problem.enrichment?.status === 'failed' || data.problem.enrichment?.status === 'unavailable') && (
               <div className="mt-1 text-[11px]">
                 {data.problem.enrichment.status === 'done' && data.problem.enrichment.added > 0 && (
-                  <span className="text-violet-300">✓ {data.problem.enrichment.added} derived test(s) added — all examples still pass</span>
+                  <span className="text-violet-300">✓ {data.problem.enrichment.added} derived test(s) added{data.problem.enrichment.oracle === 'user-reference' ? ' from the pasted reference solution' : data.problem.enrichment.oracle === 'single-solver' ? ' from one validated AI solution (the other failed to run, not disagreed)' : ''} — all examples still pass</span>
                 )}
                 {data.problem.enrichment.status === 'done' && data.problem.enrichment.added === 0 && (
                   <span className="text-slate-500">derivation found no new cross-verified tests — {data.problem.enrichment.reason ?? 'AI solutions disagreed on candidates'}</span>
@@ -479,7 +519,7 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ink">
           <div className="flex flex-wrap items-center justify-between gap-y-2 border-b border-white/10 px-4 py-2">
             <div className="flex gap-1.5">
-              {LANGUAGES.map((l) => (
+              {visibleLanguages.map((l) => (
                 <button
                   key={l.key}
                   onClick={() => setLang(l.key)}
@@ -561,7 +601,9 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
             </div>
           </div>
 
-          <div className="min-h-[140px] min-w-0 flex-1">
+          {/* z-0 + overflow-hidden isolates Monaco's high-z-index layers in
+              their own stacking context so they can't paint over the drag bar */}
+          <div className="relative z-0 min-h-[140px] min-w-0 flex-1 overflow-hidden">
             {style === 'function' && (
               <div className="border-b border-white/5 bg-emerald-500/5 px-4 py-1.5 text-[11px] text-emerald-300/80">
                 🧠 driver loaded — <span className="font-semibold">input parsing &amp; output printing are handled for you</span>. Just implement <span className="font-mono">solve()</span>.
@@ -584,7 +626,20 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
             />
           </div>
 
-          {/* results console */}
+          {/* persistent drag bar — a sibling of the panel so it is never
+              clipped or animated away by the results console's height spring */}
+          {(result || error) && (
+            <div
+              onMouseDown={startDrag('y')}
+              style={{ height: 22 }}
+              className={`group relative z-20 flex shrink-0 cursor-row-resize touch-none items-center justify-center border-y border-white/10 transition ${
+                dragging === 'y' ? 'bg-cyan-500/30' : 'bg-panel hover:bg-cyan-500/20'
+              }`}
+              title="Drag to resize results"
+            >
+              <div style={{ height: 4, width: 64 }} className={`rounded-full transition ${dragging === 'y' ? 'bg-cyan-300' : 'bg-slate-500 group-hover:bg-cyan-400'}`} />
+            </div>
+          )}
           <AnimatePresence>
             {(result || error) && (
               <motion.div
@@ -592,17 +647,9 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
                 initial={{ height: 0, opacity: 0 }}
                 animate={{ height: resultH, opacity: 1 }}
                 exit={{ height: 0, opacity: 0 }}
-                transition={{ type: 'spring', bounce: 0.12, duration: 0.45 }}
-                className="flex shrink-0 flex-col overflow-hidden border-t border-white/10 bg-panel"
+                transition={dragging === 'y' ? { duration: 0 } : { type: 'spring', bounce: 0.12, duration: 0.45 }}
+                className="relative z-10 flex shrink-0 flex-col overflow-hidden bg-panel"
               >
-                {/* vertical drag handle (desktop only) */}
-                <div
-                  onMouseDown={startDrag('y')}
-                  className="group hidden h-3 shrink-0 cursor-row-resize items-center justify-center bg-white/5 transition hover:bg-cyan-500/20 lg:flex"
-                  title="Drag to resize results"
-                >
-                  <div className="h-0.5 w-10 rounded-full bg-white/20 transition group-hover:bg-cyan-400/60" />
-                </div>
                 <div className="min-h-0 flex-1 overflow-y-auto p-4">
                   {error && <p className="mb-3 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-300">{error}</p>}
                   {result && verdict && (
@@ -658,6 +705,40 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
                                 : `peak across ${result.total} tests · percentile appears after 3+ accepted runs`}
                             </div>
                           </div>
+                        </div>
+                      )}
+
+                      {/* Crash/TLE stress probes (submit only, ran after the full pool passed) */}
+                      {result.probes && (
+                        <div className="mt-3 rounded-xl border border-white/10 bg-black/30 p-3">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                            <span className="font-semibold text-slate-200">🧨 Stress probes</span>
+                            {result.probes.downgraded ? (
+                              <span className="text-rose-300">
+                                {result.probes.failed} / {result.probes.ran} crashed your solution ({result.probes.verdict}) — the verdict was downgraded
+                              </span>
+                            ) : (
+                              <span className="text-emerald-300">
+                                {result.probes.survived} / {result.probes.ran} survived — no crashes or blow-ups on extra valid inputs
+                              </span>
+                            )}
+                            <span className="text-[11px] text-slate-500">
+                              inputs re-generated from the examples’ own shape · outputs are never compared, so these can’t cause WA
+                            </span>
+                          </div>
+                          {result.probes.results.filter((pr) => pr.verdict !== 'ACE').length > 0 && (
+                            <div className="mt-2 space-y-1.5">
+                              {result.probes.results.filter((pr) => pr.verdict !== 'ACE').map((pr) => (
+                                <details key={pr.probeNo} className="rounded-lg bg-white/5 px-2.5 py-1.5">
+                                  <summary className="cursor-pointer select-none text-xs text-rose-300">
+                                    Probe #{pr.probeNo} — {pr.verdict} ({pr.timeMs ?? 0} ms)
+                                  </summary>
+                                  <p className="mt-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">Input that broke it:</p>
+                                  <pre className="mt-1 max-h-[120px] overflow-auto rounded-lg bg-black/60 p-2 font-mono text-[11px] text-slate-300">{pr.input.slice(0, 500)}{pr.input.length > 500 ? '…' : ''}</pre>
+                                </details>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
                       <div className="mt-3 space-y-1.5">

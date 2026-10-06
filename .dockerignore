@@ -1,0 +1,17 @@
+# Keep the build context lean and secrets out of images.
+.git
+node_modules
+**/node_modules
+# web app deploys to Vercel; only its package.json is needed (for npm workspace resolution)
+apps/web/*
+!apps/web/package.json
+apps/api/.env
+.env
+**/.env
+judge0
+scripts
+resp.json
+*.md
+.vercel
+**/.next
+**/tsconfig.tsbuildinfo

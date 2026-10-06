@@ -10,6 +10,16 @@
     "dev:api": "npm run dev -w apps/api",
     "dev:web": "npm run dev -w apps/web",
     "build:shared": "npm run build -w packages/shared",
-    "build": "npm run build:shared && npm run build -w apps/api && npm run build -w apps/web"
+    "build": "npm run build:shared && npm run build -w apps/api && npm run build -w apps/web",
+    "db:up": "docker compose up -d db",
+    "db:down": "docker compose stop db",
+    "db:status": "docker compose ps db",
+    "judge0:up": "docker compose -f judge0/docker-compose.yml up -d",
+    "judge0:down": "docker compose -f judge0/docker-compose.yml down",
+    "judge0:migrate": "docker compose -f judge0/docker-compose.yml exec -T server bash -c \"set -a; . /judge0.conf; set +a; RAILS_ENV=production bundle exec rake db:migrate db:seed\"",
+    "judge0:e2e": "node scripts/verify-e2e-judge0.mjs",
+    "judge0:restart": "docker compose -f judge0/docker-compose.yml restart",
+    "judge0:status": "docker compose -f judge0/docker-compose.yml ps",
+    "judge0:logs": "docker compose -f judge0/docker-compose.yml logs -f"
   }
 }

@@ -1,0 +1,16 @@
+# Caddy reverse proxy — automatic HTTPS (Let's Encrypt) for the CodePrep API.
+# {$API_DOMAIN} is interpolated from deploy/.env at container start.
+# Point the DNS A record for this hostname at the VPS IP before starting.
+
+{$API_DOMAIN} {
+	encode gzip
+
+	# 8 MB multipart cap for screenshot uploads must survive the proxy
+	request_body {
+		max_size 10MB
+	}
+
+	reverse_proxy api:4000 {
+		header_up X-Forwarded-Proto https
+	}
+}

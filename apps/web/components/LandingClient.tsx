@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
+import FeedbackSupport from './FeedbackSupport';
 import { ApiError, GROQ_KEYS_URL, generateFromImages, generateFromText, getGroqKey, setGroqKey } from '@/lib/api';
 import { useApiHealth } from '@/lib/useApiHealth';
 
@@ -122,6 +123,10 @@ export default function LandingClient() {
     }
     setLoading(true);
     try {
+      // NOTE: the API also accepts an optional referenceSolution as a test oracle,
+      // but the UI deliberately never asks for one — users come here to SOLVE,
+      // not to author. Hidden tests come from the deterministic strategy engine
+      // + validated AI solvers.
       const res =
         mode === 'text' ? await generateFromText(text) : await generateFromImages(images.map((i) => i.file));
       router.push(`/problems/${res.problemId}`);
@@ -161,7 +166,10 @@ export default function LandingClient() {
             </span>
             Code<span className="gradient-text">Prep</span>
           </div>
-          <HealthBadge />
+          <div className="flex items-center gap-4">
+            <FeedbackSupport />
+            <HealthBadge />
+          </div>
         </nav>
 
         {/* hero */}

@@ -50,6 +50,9 @@ Output
  * problems get AI-generated harnesses validated by the same gate.
  */
 
+/** Fixed id — survives restarts (persisted store), unlike generated ids. */
+export const CURATED_PROBLEM_ID = 'beetle-and-honey';
+
 const CPP_TEMPLATE = `#include <bits/stdc++.h>
 using namespace std;
 

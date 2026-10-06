@@ -4,14 +4,17 @@ import {
   assembleSource,
   runRequestSchema,
   type ExecutionResult,
+  type ProbeOutcome,
   type SubmissionResponse,
   type TestOutcome,
   type Verdict,
 } from '@codeprep/shared';
 import { store } from '../db/store.js';
+import { config } from '../config.js';
 import { executor, executorIsLocal } from '../modules/execution/index.js';
 import { makeComparator } from '../modules/judging/comparators.js';
 import { cacheKey, getCached, putCache } from '../modules/cache/resultCache.js';
+import { planStrategyInputs } from '../modules/testing/strategyEngine.js';
 
 const sid = customAlphabet('abcdefghijklmnopqrstuvwxyz0123456789', 12);
 
@@ -59,12 +62,15 @@ async function runOneTest(
 export async function submissionRoutes(app: FastifyInstance) {
   app.post('/api/submissions', async (req, reply): Promise<SubmissionResponse | { error: string }> => {
     const body = runRequestSchema.parse(req.body);
+    if (config.disabledLanguages.includes(body.language)) {
+      return reply.code(422).send({ error: `${body.language} is not available on this server. Please use C++ or Python.` });
+    }
     const problem = store.getProblem(body.problemId);
     if (!problem) return reply.code(404).send({ error: 'Problem not found' });
 
     const allTests = store.getTests(body.problemId).filter((t) => t.trust === 'trusted');
     // RUN    -> just the problem's own worked examples (fast feedback)
-    // SUBMIT -> the full trusted pool (examples + derived hidden + robustness)
+    // SUBMIT -> the full trusted pool (statement examples + oracle-validated derived hidden tests)
     const tests = body.mode === 'run' ? allTests.filter((t) => t.origin === 'example') : allTests;
     if (tests.length === 0) return reply.code(422).send({ error: 'No trusted tests available for this problem yet.' });
 
@@ -142,15 +148,77 @@ export async function submissionRoutes(app: FastifyInstance) {
       'ACE';
 
     const isAccepted = passed === total && total > 0;
-    const overall: Verdict = isAccepted ? 'ACE' : finalVerdict;
+    let overall: Verdict = isAccepted ? 'ACE' : finalVerdict;
+
+    // ---- Crash/TLE stress probes -------------------------------------
+    // Fire ONLY on Submit, ONLY in stdin mode, ONLY after the full trusted
+    // pool passed. Inputs are shape-validated regenerations of the statement
+    // examples (no expected output => can never produce WA). A RE/TLE/MLE on
+    // a probe is a genuine crash/blow-up on a valid input and downgrades the
+    // verdict; CE/IE are infrastructure noise and get skipped neutrally.
+    let probeSummary: SubmissionResponse['probes'];
+    if (body.mode === 'submit' && isAccepted && body.style === 'stdin') {
+      // constraint-aware strategy families (min/max/all-equal/alternating/
+      // boundary/stress), seeded from the problem id — no AI, no examples-only
+      // interpolation: a stated N ≤ 10^7 really does get a big input
+      const inputs = planStrategyInputs(problem, { count: 10, maxTokens: 6_000, seedSuffix: ':probe' }).map((s) => s.input);
+      if (inputs.length) {
+        const probeResults: ProbeOutcome[] = [];
+        const caught: Verdict[] = [];
+        let survived = 0;
+        for (let b = 0; b < inputs.length; b += 4) {
+          const batch = inputs.slice(b, b + 4);
+          const runs = await Promise.all(
+            batch.map((input, j) =>
+              runOneTest(sourceCode, body.language, {
+                id: `probe-${problem.id}-${b + j}`, // deterministic => cacheable
+                input,
+                expectedOutput: '', // never compared
+              }, cpuTimeLimitMs),
+            ),
+          );
+          for (let k = 0; k < runs.length; k++) {
+            const execVerdict = execVerdictFrom(runs[k].result);
+            if (execVerdict === 'CE' || execVerdict === 'IE') continue;
+            const verdict: Verdict = execVerdict ?? 'ACE';
+            probeResults.push({
+              probeNo: b + k + 1,
+              verdict,
+              input: batch[k],
+              timeMs: runs[k].result.cpuTimeMs,
+              memoryKb: runs[k].result.memoryKb,
+            });
+            if (verdict === 'ACE') survived++;
+            else caught.push(verdict);
+          }
+        }
+        if (probeResults.length > 0) {
+          const failed = probeResults.length - survived;
+          // report the most severe catch: MLE > TLE > RE
+          const worst = (['MLE', 'TLE', 'RE'] as const).find((v) => caught.includes(v));
+          if (worst) {
+            overall = worst;
+          }
+          probeSummary = {
+            ran: probeResults.length,
+            survived,
+            failed,
+            downgraded: Boolean(worst),
+            verdict: worst,
+            results: probeResults,
+          };
+        }
+      }
+    }
 
     // Percentiles are only meaningful on Submit (full pool) and only for
     // accepted runs — that's what LeetCode shows. Compute BEFORE recording
-    // so the current submission doesn't count against itself.
+    // so the current submission doesn't count against itself. A probe
+    // downgrade means the run isn't actually accepted: don't record it.
     let timeBeats: number | undefined;
     let memoryBeats: number | undefined;
     let peerCount: number | undefined;
-    if (body.mode === 'submit' && isAccepted) {
+    if (body.mode === 'submit' && isAccepted && !probeSummary?.downgraded) {
       const pct = store.percentileFor(body.problemId, body.language, worstTime, peakMemory);
       timeBeats = pct.timeBeats;
       memoryBeats = pct.memoryBeats;
@@ -170,6 +238,7 @@ export async function submissionRoutes(app: FastifyInstance) {
       peerCount,
       mock: executorIsLocal,
       results,
+      probes: probeSummary,
     };
   });
 }

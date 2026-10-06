@@ -82,6 +82,8 @@ export const enrichmentDiagnosticsSchema = z.object({
   refA: z.object({ compiled: z.boolean(), passedExamples: z.boolean(), detail: z.string().optional() }).optional(),
   refB: z.object({ compiled: z.boolean(), passedExamples: z.boolean(), detail: z.string().optional() }).optional(),
   samples: z.array(z.object({ input: z.string(), outA: z.string(), outB: z.string() })).default([]),
+  /** Tier 6: AI generator-program funnel (only present when the layer ran) */
+  generators: z.object({ programs: z.number().int(), ran: z.number().int(), valid: z.number().int() }).optional(),
 });
 export type EnrichmentDiagnostics = z.infer<typeof enrichmentDiagnosticsSchema>;
 
@@ -89,6 +91,8 @@ export const enrichmentSchema = z.object({
   status: z.enum(['pending', 'running', 'done', 'failed', 'unavailable']),
   reason: z.string().optional(),
   added: z.number().int().min(0).default(0),
+  /** which oracle produced the derived tests */
+  oracle: z.enum(['user-reference', 'dual-solver', 'single-solver']).optional(),
   diagnostics: enrichmentDiagnosticsSchema.optional(),
 });
 export type Enrichment = z.infer<typeof enrichmentSchema>;
@@ -102,6 +106,8 @@ export const storedProblemSchema = structuredProblemSchema.extend({
   harness: harnessSchema.optional(),
   enrichment: enrichmentSchema.optional(),
   groqApiKey: z.string().optional(),   // server-only: used for background harness builds, never sent to clients
+  referenceSolution: z.string().optional(), // server-only: user-pasted oracle for test minting, never sent to clients
+  referenceLanguage: z.enum(['python3', 'cpp17']).optional(),
 });
 export type StoredProblem = z.infer<typeof storedProblemSchema>;
 
@@ -175,6 +181,29 @@ export interface SubmissionResponse {
   peerCount?: number;
   mock: boolean;
   results: TestOutcome[];
+  /**
+   * Crash/TLE stress probes — run ONLY on Submit, ONLY after every trusted test
+   * passes, and ONLY in stdin mode. Inputs are generated from the statement
+   * examples' own shape (valid by construction, no AI). They carry NO expected
+   * output, so they can never produce WA — but a RE/TLE/MLE here is a genuine
+   * bug (crash or blow-up on a valid input) and downgrades the verdict.
+   */
+  probes?: {
+    ran: number;
+    survived: number;
+    failed: number;
+    downgraded: boolean; // true when a probe turned an otherwise-ACE into RE/TLE/MLE
+    verdict?: Verdict; // the catching verdict when downgraded
+    results: ProbeOutcome[];
+  };
+}
+
+export interface ProbeOutcome {
+  probeNo: number;
+  verdict: Verdict; // 'ACE' = survived (output not compared); RE/TLE/MLE = caught
+  input: string; // the generated (valid) input, shown to help debugging
+  timeMs?: number;
+  memoryKb?: number;
 }
 
 /* ------------------------------------------------------------------ */
@@ -184,12 +213,18 @@ export interface SubmissionResponse {
 export const generateTextRequestSchema = z.object({
   rawStatement: z.string().min(20, 'paste a real problem statement'),
   groqApiKey: z.string().trim().min(8, 'Groq keys are much longer than this').optional(),
+  // Optional setter-grade oracle: a known-correct solution pasted by the user.
+  // Validated against the statement examples, then used to mint hidden tests
+  // (works on hard problems where no AI solver can be trusted).
+  referenceSolution: z.string().max(20_000, 'Reference solution exceeds 20 KB').optional(),
+  referenceLanguage: z.enum(['python3', 'cpp17']).optional(),
 });
 
 export const runRequestSchema = z.object({
   problemId: z.string(),
   language: z.enum(LANGUAGE_KEYS),
-  sourceCode: z.string().min(1),
+  // 50 KB hard cap — guards the judge pipeline against paste-bombs before execution
+  sourceCode: z.string().min(1).max(50_000, 'Source code exceeds the 50 KB limit'),
   mode: z.enum(['run', 'submit']).default('run'),
   style: z.enum(['stdin', 'function']).default('stdin'),
 });

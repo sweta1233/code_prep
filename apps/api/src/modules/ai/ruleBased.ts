@@ -50,6 +50,57 @@ function parseExamples(region: string) {
   return examples;
 }
 
+/**
+ * Fallback for the far more common free-form layout people actually paste:
+ *   Example:
+ *   Input: 121
+ *   Output: PALINDROME
+ * i.e. `Input:` / `Output:` labels with the value on the SAME line (colon
+ * form), singular "Example:", possibly several pairs. The CodeVita path above
+ * only handles line-alone headings with the value on the next line, so it
+ * misses this entirely. Line-scanner, not regex soup — handles multi-line
+ * values and stops each pair at a blank line or the next label.
+ */
+function parseInlineExamples(text: string): { input: string; output: string }[] {
+  const lines = text.replace(/\r/g, '').split('\n');
+  const examples: { input: string; output: string }[] = [];
+  let inputBuf: string[] | null = null;
+  let outputBuf: string[] | null = null;
+
+  const flush = () => {
+    if (inputBuf && outputBuf) {
+      const input = clean(inputBuf.join('\n'));
+      const output = clean(outputBuf.join('\n'));
+      if (input && output) examples.push({ input, output });
+    }
+    inputBuf = null;
+    outputBuf = null;
+  };
+
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    const inM = /^\s*Input\s*:\s*(.*)$/i.exec(line);
+    const outM = /^\s*Output\s*:\s*(.*)$/i.exec(line);
+    const labelM = /^\s*(?:Example|Sample|Constraints?|Explanation)\b/i.test(line);
+    if (inM) {
+      flush(); // a prior pair (if any) is complete once a new Input: starts
+      inputBuf = [inM[1]];
+    } else if (outM && inputBuf) {
+      outputBuf = [outM[1]];
+    } else if (labelM) {
+      flush();
+    } else if (line.trim() === '') {
+      flush(); // blank line terminates a pair
+    } else if (outputBuf) {
+      outputBuf.push(line); // continuation line of a multi-line output
+    } else if (inputBuf) {
+      inputBuf.push(line); // continuation line of a multi-line input
+    }
+  }
+  flush();
+  return examples;
+}
+
 export function ruleBasedParse(raw: string): StructuredProblem {
   const text = raw.replace(/\r/g, '');
 
@@ -92,6 +143,14 @@ export function ruleBasedParse(raw: string): StructuredProblem {
   const timeLimitSecs = Math.min(30, Math.max(1, parseInt(timeLimitRaw.replace(/\D/g, ''), 10) || 1));
 
   let examples = parseExamples(examplesRegion);
+
+  // Fallback: the CodeVita Examples block found nothing → try the common
+  // inline "Input: <value>" / "Output: <value>" layout scanned over the WHOLE
+  // statement. This is what most people actually paste (singular "Example:",
+  // colon labels, value on the same line).
+  if (examples.length === 0) {
+    for (const ex of parseInlineExamples(text)) examples.push(ex);
+  }
 
   // Last-resort fallback: no Examples section at all → treat any lone
   // numeric-looking input/output pair we can find is impossible; reject clearly.

@@ -1,0 +1,115 @@
+# CodePrep — FULL PRODUCTION STACK (single VPS, Docker-only).
+#   cp .env.prod.example .env   # then edit secrets + domain + judge0.conf pw's
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Topology:
+#   caddy  -> the ONLY published container (80/443, auto-HTTPS via Let's Encrypt)
+#   api    -> Fastify CodePrep API (internal)
+#   db     -> CodePrep Postgres (internal, named volume)
+#   judge0-server/worker + judge0-db + judge0-redis -> sandboxed execution (internal)
+# The web app is NOT here — it runs on Vercel and calls https://<API_DOMAIN>.
+
+name: codeprep-prod
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      judge0-server:
+        condition: service_started
+    environment:
+      PORT: 4000
+      EXECUTOR: judge0
+      JUDGE0_BASE_URL: http://judge0-server:2358
+      JUDGE0_API_KEY: '' # auth off — judge0 is internal-network only
+      DATABASE_URL: postgres://codeprep:${CODEPREP_DB_PW}@db:5432/codeprep
+      ALLOWED_ORIGIN: ${ALLOWED_ORIGIN}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      GROQ_VISION_MODEL: ${GROQ_VISION_MODEL:-qwen/qwen3.8-27b}
+      # Empty = all languages enabled (Java works on a real Linux host with cgroups).
+      # Set to e.g. "java" only if a given host can't sandbox the JVM.
+      DISABLED_LANGUAGES: ${DISABLED_LANGUAGES:-}
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: codeprep
+      POSTGRES_USER: codeprep
+      POSTGRES_PASSWORD: ${CODEPREP_DB_PW}
+    volumes:
+      - codeprep_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U codeprep -d codeprep']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ---- Judge0 CE (mirrors ../judge0 but internal-only + prod passwords) ----
+  judge0-server:
+    image: judge0/judge0:latest
+    privileged: true
+    restart: unless-stopped
+    volumes:
+      - ./judge0.conf:/judge0.conf:ro
+    depends_on:
+      judge0-db:
+        condition: service_healthy
+      judge0-redis:
+        condition: service_started
+
+  judge0-worker:
+    image: judge0/judge0:latest
+    privileged: true
+    restart: unless-stopped
+    command: ['./scripts/workers']
+    volumes:
+      - ./judge0.conf:/judge0.conf:ro
+    depends_on:
+      judge0-server:
+        condition: service_started
+
+  judge0-db:
+    image: postgres:16.2
+    env_file: ./judge0.conf
+    restart: unless-stopped
+    volumes:
+      - judge0_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U judge0 -d judge0']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  judge0-redis:
+    image: redis:7.2.4
+    # single source of truth: REDIS_PASSWORD lives in ./judge0.conf
+    env_file: ./judge0.conf
+    command: ['sh', '-c', 'redis-server --requirepass "$${REDIS_PASSWORD}"']
+    restart: unless-stopped
+    volumes:
+      - judge0_redis_data:/data
+
+volumes:
+  caddy_data:
+  caddy_config:
+  codeprep_pg_data:
+  judge0_pg_data:
+  judge0_redis_data

@@ -71,6 +71,7 @@ Extract the problem into EXACTLY this JSON shape:
 }
 Rules:
 - Do NOT invent information that is not present.
+- "title": if the statement has no explicit title, derive a short descriptive one from the problem — NEVER return an empty string.
 - Do NOT generate new test cases or expected outputs.
 - examples[].input must be the exact sample input text (newlines as \\n).
 - Return JSON only.`;
@@ -80,7 +81,15 @@ async function groqComplete(messages: unknown[], userKey?: string, vision = fals
   if (!apiKey) throw new NoKeyError();
   // lazy import so the app boots without the package configured
   const { default: OpenAI } = await import('openai');
-  const client = new OpenAI({ apiKey, baseURL: config.groq.baseUrl });
+  // timeout + maxRetries:0 are load-bearing: the SDK default (10 min × 2
+  // retries) lets a stalled Groq connection hang the request far past the
+  // browser's 120s timeout. Fail fast → caller falls back to the rule parser.
+  const client = new OpenAI({
+    apiKey,
+    baseURL: config.groq.baseUrl,
+    timeout: config.groq.timeoutMs,
+    maxRetries: 0,
+  });
   try {
     const res = await client.chat.completions.create({
       model: vision ? config.groq.visionModel : config.groq.model,
@@ -97,10 +106,46 @@ async function groqComplete(messages: unknown[], userKey?: string, vision = fals
   }
 }
 
+/**
+ * The prompt legitimately asks for `string | null` fields (difficulty,
+ * explanation), but zod `.optional()`/`.default()` only fire on UNDEFINED —
+ * a null would fail validation. Drop null keys recursively before parsing so
+ * defaults/optionals apply; genuinely missing required fields still error.
+ */
+export function stripNulls<T>(v: T): T {
+  if (Array.isArray(v)) return v.map(stripNulls) as unknown as T;
+  if (v && typeof v === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      if (val !== null) out[k] = stripNulls(val);
+    }
+    return out as T;
+  }
+  return v;
+}
+
+/**
+ * Deterministic repairs for known model laziness BEFORE schema validation —
+ * re-asking costs quota and the model often repeats the mistake. An empty/
+ * missing title gets the first meaningful line of the description (same
+ * "Untitled Problem" fallback the rule-based parser uses when all else fails).
+ */
+export function repairLlmOutput<T>(v: T): T {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+  const o = v as Record<string, unknown>;
+  if (typeof o.title !== 'string' || !o.title.trim()) {
+    const firstLine = typeof o.description === 'string'
+      ? o.description.split('\n').map((l) => l.trim()).find(Boolean) ?? ''
+      : '';
+    o.title = firstLine ? firstLine.slice(0, 60) : 'Untitled Problem';
+  }
+  return o as T;
+}
+
 function validate(json: string): StructuredProblem {
-  const parsed = structuredProblemSchema.safeParse(JSON.parse(json));
+  const parsed = structuredProblemSchema.safeParse(repairLlmOutput(stripNulls(JSON.parse(json))));
   if (!parsed.success) {
-    throw new Error(`LLM output failed schema validation: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
+    throw new Error(`LLM output failed schema validation: ${parsed.error.issues.map((i) => `${i.path.join('.')} — ${i.message}`).join('; ')}`);
   }
   return parsed.data;
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { API_URL } from '@/lib/api';
+import { API_URL, getHealth } from '@/lib/api';
 
 export type HealthStatus = 'online' | 'offline' | 'checking';
 
@@ -24,4 +24,21 @@ export function useApiHealth(intervalMs = 30_000): HealthStatus {
   }, [intervalMs]);
 
   return status;
+}
+
+/**
+ * Languages the server can actually execute (others are hidden from the picker).
+ * Returns null until known — callers show the full list in the meantime, so a
+ * slow/offline API never blanks the editor.
+ */
+export function useAvailableLanguages(): string[] | null {
+  const [langs, setLangs] = useState<string[] | null>(null);
+  useEffect(() => {
+    let aborted = false;
+    getHealth()
+      .then((h) => { if (!aborted && Array.isArray(h.languages)) setLangs(h.languages); })
+      .catch(() => {});
+    return () => { aborted = true; };
+  }, []);
+  return langs;
 }

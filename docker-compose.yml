@@ -1,0 +1,23 @@
+# CodePrep's own PostgreSQL (separate from the Judge0 stack in judge0/).
+# Host port 5433 to avoid clashing with any local Postgres on 5432.
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: codeprep-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: codeprep
+      POSTGRES_USER: codeprep
+      POSTGRES_PASSWORD: codeprep_dev_pw
+    ports:
+      - '5433:5432'
+    volumes:
+      - codeprep-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U codeprep -d codeprep']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  codeprep-pg-data:

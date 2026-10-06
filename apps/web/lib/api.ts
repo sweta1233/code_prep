@@ -4,13 +4,31 @@ export const GROQ_KEYS_URL = 'https://console.groq.com/keys';
 /* ---- per-user Groq key (localStorage; sent with each AI request) ---- */
 const KEY_STORE = 'codeprep.groqKey';
 
+// localStorage can THROW (Safari private mode, Edge strict tracking
+// prevention, quota) — never let key access crash the app. An in-memory
+// mirror keeps the key usable for the current session even when storage is
+// blocked, so a "derive again" click right after entering the key still works.
+let memKey = '';
+
 export function getGroqKey(): string {
   if (typeof window === 'undefined') return '';
-  return window.localStorage.getItem(KEY_STORE) ?? '';
+  try {
+    const v = window.localStorage.getItem(KEY_STORE);
+    if (v) { memKey = v; return v; }
+    return memKey;
+  } catch {
+    return memKey;
+  }
 }
 export function setGroqKey(key: string) {
-  if (key) window.localStorage.setItem(KEY_STORE, key.trim());
-  else window.localStorage.removeItem(KEY_STORE);
+  const v = key.trim();
+  memKey = v;
+  try {
+    if (v) window.localStorage.setItem(KEY_STORE, v);
+    else window.localStorage.removeItem(KEY_STORE);
+  } catch {
+    /* storage blocked — the in-memory mirror above keeps this session working */
+  }
 }
 
 export class ApiError extends Error {
@@ -40,12 +58,16 @@ export interface EnrichmentDiagnostics {
   refA?: { compiled: boolean; passedExamples: boolean; detail?: string };
   refB?: { compiled: boolean; passedExamples: boolean; detail?: string };
   samples: { input: string; outA: string; outB: string }[];
+  /** Tier 6: AI generator-program funnel (only present when the layer ran) */
+  generators?: { programs: number; ran: number; valid: number };
 }
 
 export interface ProblemEnrichment {
   status: 'pending' | 'running' | 'done' | 'failed' | 'unavailable';
   reason?: string;
   added: number;
+  /** which oracle produced the derived tests */
+  oracle?: 'user-reference' | 'dual-solver' | 'single-solver';
   diagnostics?: EnrichmentDiagnostics;
 }
 
@@ -76,6 +98,8 @@ export interface ProblemResponse {
     examples: { input: string; output: string; explanation?: string }[];
     harness?: ProblemHarness;
     enrichment?: ProblemEnrichment;
+    /** true when the creator pasted a reference solution — it mints hidden tests server-side */
+    hasReference?: boolean;
   };
   testCases: TestSummary[];
   templates: Record<string, string>;
@@ -93,19 +117,35 @@ async function orThrow<T>(res: Response): Promise<T> {
   return body as T;
 }
 
-/** Fetch with a 30s timeout (generation can be slow due to AI calls). */
-function fetchTimeout(url: string, init?: RequestInit): Promise<Response> {
-  return fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
+/** Fetch with a per-endpoint timeout. AI generation — especially multi-image
+ *  vision — can legitimately take minutes; the old flat 30s aborted healthy
+ *  requests and surfaced a raw "signal timed out" DOMException to the user. */
+async function fetchTimeout(url: string, init: RequestInit | undefined, ms: number): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'TimeoutError') {
+      throw new ApiError(`Timed out after ${Math.round(ms / 1000)}s — the AI may still be finishing; please try again.`);
+    }
+    throw err;
+  }
 }
 
-export async function generateFromText(rawStatement: string): Promise<ProblemResponse> {
+export async function generateFromText(
+  rawStatement: string,
+  reference?: { solution: string; language: 'python3' | 'cpp17' },
+): Promise<ProblemResponse> {
   const key = getGroqKey();
   return orThrow(
     await fetchTimeout(`${API_URL}/api/problems/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rawStatement, ...(key ? { groqApiKey: key } : {}) }),
-    }),
+      body: JSON.stringify({
+        rawStatement,
+        ...(key ? { groqApiKey: key } : {}),
+        ...(reference?.solution.trim() ? { referenceSolution: reference.solution, referenceLanguage: reference.language } : {}),
+      }),
+    }, 120_000),
   );
 }
 
@@ -118,12 +158,43 @@ export async function generateFromImages(files: File[]): Promise<ProblemResponse
       method: 'POST',
       headers: { ...(key ? { 'x-groq-key': key } : {}) },
       body: form,
-    }),
+    }, 180_000),
   );
 }
 
 export async function getProblem(id: string): Promise<ProblemResponse> {
-  return orThrow(await fetchTimeout(`${API_URL}/api/problems/${id}`, { cache: 'no-store' }));
+  return orThrow(await fetchTimeout(`${API_URL}/api/problems/${id}`, { cache: 'no-store' }, 30_000));
+}
+
+/** Feedback & support intake — persisted server-side and emailed to the operator.
+ *  `images` are base64 data URLs (screenshots); they ride only in the email. */
+export async function sendFeedback(payload: {
+  kind: 'feedback' | 'support';
+  message: string;
+  email?: string;
+  page?: string;
+  images?: string[];
+}): Promise<{ ok: boolean; mailed: boolean; images: number }> {
+  return orThrow(
+    await fetchTimeout(`${API_URL}/api/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }, 30_000),
+  );
+}
+
+/** Server-reported capabilities. `languages` = runnable on this host (others hidden). */
+export interface HealthResponse {
+  ok: boolean;
+  executor: string;
+  ai: string;
+  languages?: string[];
+}
+
+export async function getHealth(): Promise<HealthResponse> {
+  const res = await fetch(`${API_URL}/api/health`, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+  return (await res.json()) as HealthResponse;
 }
 
 export async function rebuildHarness(problemId: string): Promise<{ ok: boolean }> {
@@ -133,7 +204,7 @@ export async function rebuildHarness(problemId: string): Promise<{ ok: boolean }
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...(key ? { groqApiKey: key } : {}) }),
-    }),
+    }, 30_000),
   );
 }
 
@@ -144,7 +215,7 @@ export async function rebuildEnrichment(problemId: string): Promise<{ ok: boolea
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...(key ? { groqApiKey: key } : {}) }),
-    }),
+    }, 30_000),
   );
 }
 
@@ -173,6 +244,21 @@ export interface SubmissionResponse {
     cached: boolean;
     visible: boolean;
   }[];
+  /** Crash/TLE stress probes — Submit + stdin + all-passed only. Never produce WA. */
+  probes?: {
+    ran: number;
+    survived: number;
+    failed: number;
+    downgraded: boolean;
+    verdict?: string;
+    results: {
+      probeNo: number;
+      verdict: string;
+      input: string;
+      timeMs?: number;
+      memoryKb?: number;
+    }[];
+  };
 }
 
 export async function runSubmission(payload: {
@@ -187,6 +273,6 @@ export async function runSubmission(payload: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-    }),
+    }, 120_000),
   );
 }

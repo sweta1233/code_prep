@@ -1,0 +1,63 @@
+import { Pool } from 'pg';
+import { config } from '../config.js';
+
+/**
+ * Postgres connection layer for the write-through store.
+ * The API MUST still boot without a database: if DATABASE_URL is unset or
+ * the server is unreachable we log once and run in pure in-memory mode
+ * (identical to the old V1 behaviour). This keeps `npm run dev` working on
+ * a bare laptop while production gets real persistence.
+ */
+
+let pool: Pool | null = null;
+let enabled = false;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS problems (
+  id text PRIMARY KEY,
+  data jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS test_cases (
+  id text PRIMARY KEY,
+  problem_id text NOT NULL REFERENCES problems(id) ON DELETE CASCADE,
+  data jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS accepted_runs (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  problem_id text NOT NULL,
+  language text NOT NULL,
+  time_ms double precision NOT NULL,
+  memory_kb double precision NOT NULL
+);
+CREATE INDEX IF NOT EXISTS test_cases_problem_idx ON test_cases (problem_id);
+CREATE INDEX IF NOT EXISTS accepted_runs_key_idx ON accepted_runs (problem_id, language);
+CREATE TABLE IF NOT EXISTS feedback (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  data jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+`;
+
+export async function initDb(): Promise<boolean> {
+  if (!config.databaseUrl) {
+    console.log('[db] DATABASE_URL not set — pure in-memory mode (dev fallback)');
+    return false;
+  }
+  try {
+    pool = new Pool({ connectionString: config.databaseUrl, max: 5, connectionTimeoutMillis: 5000 });
+    await pool.query('SELECT 1');
+    await pool.query(SCHEMA);
+    enabled = true;
+    console.log('[db] connected — schema ensured');
+    return true;
+  } catch (err) {
+    console.warn(`[db] unavailable (${(err as Error).message}) — falling back to in-memory mode`);
+    await pool?.end().catch(() => {});
+    pool = null;
+    enabled = false;
+    return false;
+  }
+}
+
+export const dbEnabled = () => enabled;
+export const getPool = () => pool;

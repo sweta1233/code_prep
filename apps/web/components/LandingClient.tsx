@@ -7,8 +7,59 @@ import toast from 'react-hot-toast';
 import FeedbackSupport from './FeedbackSupport';
 import { ApiError, GROQ_KEYS_URL, generateFromImages, generateFromText, getGroqKey, setGroqKey } from '@/lib/api';
 import { useApiHealth } from '@/lib/useApiHealth';
+import { useVisitorStats } from '@/lib/useVisitorStats';
 
 type Mode = 'text' | 'images';
+
+/** Tween a number toward its target for an eye-catching roll-up effect. */
+function useCountUp(target: number, durationMs = 700): number {
+  const [display, setDisplay] = useState(0);
+  const fromRef = useRef(0);
+  useEffect(() => {
+    const from = fromRef.current;
+    if (from === target) return;
+    const start = performance.now();
+    let raf = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setDisplay(Math.round(from + (target - from) * eased));
+      if (t < 1) raf = requestAnimationFrame(tick);
+      else fromRef.current = target;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target, durationMs]);
+  return display;
+}
+
+function VisitorStats() {
+  const { live, total } = useVisitorStats();
+  const liveN = useCountUp(live);
+  const totalN = useCountUp(total);
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.6, delay: 0.3 }}
+      className="mx-auto mt-8 flex flex-wrap items-center justify-center gap-3"
+    >
+      <span className="glass flex items-center gap-2.5 rounded-full px-4 py-2 text-sm">
+        <span className="relative flex h-2.5 w-2.5">
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
+        </span>
+        <span className="font-bold tabular-nums text-emerald-300">{liveN}</span>
+        <span className="text-slate-400">online now</span>
+      </span>
+      <span className="glass flex items-center gap-2 rounded-full px-4 py-2 text-sm">
+        <span className="text-base">🚀</span>
+        <span className="font-bold tabular-nums gradient-text">{totalN.toLocaleString()}</span>
+        <span className="text-slate-400">coders solved here</span>
+      </span>
+    </motion.div>
+  );
+}
 
 function HealthBadge() {
   const health = useApiHealth();
@@ -193,6 +244,8 @@ export default function LandingClient() {
             Drop any coding problem — as text <em>or screenshots</em> — and get a clean LeetCode-style
             workspace with a real judge. No setup, no <code className="font-mono text-cyan-300">main()</code> drama.
           </motion.p>
+
+          <VisitorStats />
         </div>
 
         {/* input card */}

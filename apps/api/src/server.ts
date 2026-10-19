@@ -11,6 +11,7 @@ import { ingestProblem } from './modules/ai/ingest.js';
 import { problemRoutes } from './routes/problems.js';
 import { submissionRoutes } from './routes/submissions.js';
 import { feedbackRoutes } from './routes/feedback.js';
+import { statsRoutes } from './routes/stats.js';
 import { BEETLE_STATEMENT, CURATED_PROBLEM_ID, validateCuratedHarness } from './seed/curatedBeetle.js';
 
 const app = Fastify({ logger: { transport: undefined, level: 'info' } });
@@ -42,6 +43,7 @@ app.setErrorHandler((err, _req, reply) => {
 await app.register(problemRoutes);
 await app.register(submissionRoutes);
 await app.register(feedbackRoutes);
+await app.register(statsRoutes);
 
 /** Curated seed: Beetle and Honey with human-written, judge-validated drivers. */
 async function seedCurated() {

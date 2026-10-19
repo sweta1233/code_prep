@@ -23,6 +23,13 @@ const testCases = new Map<string, TestCase[]>(); // keyed by problemId
 const acceptedRuns = new Map<string, Array<{ timeMs: number; memoryKb: number }>>();
 
 /**
+ * Set of every distinct device that has ever opened the app (the homepage
+ * visitor counter). Backed by the `visitors` table so the total survives
+ * restarts; in DB-disabled dev mode it is memory-only and resets on boot.
+ */
+const visitors = new Set<string>();
+
+/**
  * Serialized write queue — guarantees upserts land in call order (e.g. the
  * harness 'generating' marker must never overwrite the final validated
  * harness that follows it). Fire-and-forget; failures are logged, not thrown.
@@ -65,7 +72,7 @@ async function insertTests(tests: TestCase[]) {
 export async function loadStoreFromDb() {
   if (!dbEnabled()) return;
   const pool = getPool()!;
-  const [{ rows: pRows }, { rows: tRows }, { rows: rRows }] = await Promise.all([
+  const [{ rows: pRows }, { rows: tRows }, { rows: rRows }, { rows: vRows }] = await Promise.all([
     pool.query('SELECT data FROM problems'),
     pool.query('SELECT data FROM test_cases'),
     pool.query(
@@ -75,10 +82,13 @@ export async function loadStoreFromDb() {
          FROM accepted_runs
        ) t WHERE rn <= 500 ORDER BY id ASC`,
     ),
+    pool.query('SELECT id FROM visitors'),
   ]);
   problems.clear();
   testCases.clear();
   acceptedRuns.clear();
+  visitors.clear();
+  for (const r of vRows) visitors.add(String(r.id));
   for (const r of pRows) problems.set((r.data as StoredProblem).id, r.data);
   for (const r of tRows) {
     const t = r.data as TestCase;
@@ -94,7 +104,7 @@ export async function loadStoreFromDb() {
     acceptedRuns.set(key, list);
   }
   console.log(
-    `[db] loaded ${problems.size} problem(s), ${tRows.length} test(s), ${rRows.length} accepted run(s)`,
+    `[db] loaded ${problems.size} problem(s), ${tRows.length} test(s), ${rRows.length} accepted run(s), ${visitors.size} visitor(s)`,
   );
 }
 
@@ -184,5 +194,22 @@ export const store = {
     const heavier = list.filter((r) => r.memoryKb > memoryKb).length;
     const pct = (n: number) => Math.max(1, Math.min(99, Math.round((n / list.length) * 100)));
     return { timeBeats: pct(slower), memoryBeats: pct(heavier), peerCount: list.length };
+  },
+
+  /**
+   * Register a device for the homepage "total visitors" counter. Deduped by the
+   * client's persistent UUID, so repeat visits from the same browser count once.
+   * Returns whether this call was a brand-new visitor (for optimistic UI).
+   */
+  recordVisitor(id: string): boolean {
+    if (visitors.has(id)) return false;
+    visitors.add(id);
+    enqueue('recordVisitor', () =>
+      getPool()!.query('INSERT INTO visitors (id) VALUES ($1) ON CONFLICT (id) DO NOTHING', [id]),
+    );
+    return true;
+  },
+  totalVisitors(): number {
+    return visitors.size;
   },
 };

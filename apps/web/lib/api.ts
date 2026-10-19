@@ -37,6 +37,50 @@ export class ApiError extends Error {
   status?: number;
 }
 
+/* ---- homepage visitor counters ----
+ * A persistent device UUID (localStorage) identifies "one system". It's created
+ * once per browser and reused forever, so refreshes and repeat visits never
+ * inflate the total. Sent with each heartbeat; the server dedupes by it. */
+const VISITOR_STORE = 'codeprep.visitorId';
+
+export function getVisitorId(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const existing = window.localStorage.getItem(VISITOR_STORE);
+    if (existing && /^[0-9a-f-]{36}$/i.test(existing)) return existing;
+    const id =
+      typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}-4000-8000-${Math.random().toString(16).slice(2, 14)}`;
+    window.localStorage.setItem(VISITOR_STORE, id);
+    return id;
+  } catch {
+    // storage blocked (private mode) — return an ephemeral id for this session
+    return typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : '';
+  }
+}
+
+export interface StatsResponse {
+  live: number;
+  total: number;
+}
+
+/** Heartbeat: registers this device + refreshes presence, returns both counts. */
+export async function pingStats(): Promise<StatsResponse> {
+  const visitorId = getVisitorId();
+  if (!visitorId) return { live: 0, total: 0 };
+  const res = await fetchTimeout(
+    `${API_URL}/api/stats/ping`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visitorId }),
+    },
+    10_000,
+  );
+  return (await res.json().catch(() => ({ live: 0, total: 0 }))) as StatsResponse;
+}
+
 export interface HarnessLang {
   signature: string;
   template: string;

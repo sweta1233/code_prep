@@ -36,6 +36,12 @@ CREATE TABLE IF NOT EXISTS feedback (
   data jsonb NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- one row per distinct device/browser that has ever opened the app. The id is a
+-- UUID the client keeps in localStorage, so refreshes never double-count.
+CREATE TABLE IF NOT EXISTS visitors (
+  id text PRIMARY KEY,
+  first_seen timestamptz NOT NULL DEFAULT now()
+);
 `;
 
 export async function initDb(): Promise<boolean> {

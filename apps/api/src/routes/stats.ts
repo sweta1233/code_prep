@@ -24,7 +24,7 @@ const pingSchema = z.object({
 export async function statsRoutes(app: FastifyInstance) {
   // Heartbeat + fetch both numbers. Rate limit is 30/min/IP globally; a 30s
   // heartbeat is 2/min, so a whole NAT behind one IP still fits comfortably.
-  app.post('/api/stats/ping', async (req, reply) => {
+  app.post('/stats/ping', async (req, reply) => {
     const parsed = pingSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'Invalid payload' });
@@ -35,5 +35,5 @@ export async function statsRoutes(app: FastifyInstance) {
   });
 
   // Read-only snapshot (no heartbeat) — handy for widgets that only poll.
-  app.get('/api/stats', async () => ({ live: liveCount(), total: store.totalVisitors() }));
+  app.get('/stats', async () => ({ live: liveCount(), total: store.totalVisitors() }));
 }

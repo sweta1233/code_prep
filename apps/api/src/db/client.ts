@@ -42,6 +42,15 @@ CREATE TABLE IF NOT EXISTS visitors (
   id text PRIMARY KEY,
   first_seen timestamptz NOT NULL DEFAULT now()
 );
+-- API keys for the /api/v1 surface. Only the sha256 hash is stored; the
+-- plaintext key is shown exactly once at creation (Groq-style).
+CREATE TABLE IF NOT EXISTS api_keys (
+  id text PRIMARY KEY,
+  key_hash text NOT NULL UNIQUE,
+  label text NOT NULL DEFAULT 'default',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_used_at timestamptz
+);
 `;
 
 export async function initDb(): Promise<boolean> {

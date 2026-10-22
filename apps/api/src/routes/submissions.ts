@@ -60,7 +60,7 @@ async function runOneTest(
 }
 
 export async function submissionRoutes(app: FastifyInstance) {
-  app.post('/api/submissions', async (req, reply): Promise<SubmissionResponse | { error: string }> => {
+  app.post('/submissions', async (req, reply): Promise<SubmissionResponse | { error: string }> => {
     const body = runRequestSchema.parse(req.body);
     if (config.disabledLanguages.includes(body.language)) {
       return reply.code(422).send({ error: `${body.language} is not available on this server. Please use C++ or Python.` });

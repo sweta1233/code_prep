@@ -103,7 +103,7 @@ export async function problemRoutes(app: FastifyInstance) {
   }
 
   /** Mode A — paste the statement as text. */
-  app.post('/api/problems/generate', async (req, reply) => {
+  app.post('/problems/generate', async (req, reply) => {
     const body = generateTextRequestSchema.parse(req.body);
     const userKey = body.groqApiKey;
 
@@ -154,7 +154,7 @@ export async function problemRoutes(app: FastifyInstance) {
   });
 
   /** Mode B — upload N screenshots of the problem (needs the user's Groq key). */
-  app.post('/api/problems/generate-images', async (req, reply) => {
+  app.post('/problems/generate-images', async (req, reply) => {
     const parts = req.files({ limits: { fileSize: 8 * 1024 * 1024 } });
     const images: ImagePayload[] = [];
     // the key rides in a header — multipart text fields don't show up in req.files()
@@ -186,7 +186,7 @@ export async function problemRoutes(app: FastifyInstance) {
     return { ok: true, problemId: problem.id, parser: 'groq-vision', imageCount: images.length, ...problemResponse(problem.id) };
   });
 
-  app.get('/api/problems/:id', async (req, reply) => {
+  app.get('/problems/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!store.getProblem(id)) return reply.code(404).send({ error: 'Problem not found' });
     return problemResponse(id);
@@ -194,7 +194,7 @@ export async function problemRoutes(app: FastifyInstance) {
 
   /** Retry the solve()-mode driver build — uses the visitor's current key,
    *  falling back to the key already stored on the problem at creation. */
-  app.post('/api/problems/:id/harness-rebuild', async (req, reply) => {
+  app.post('/problems/:id/harness-rebuild', async (req, reply) => {
     const { id } = req.params as { id: string };
     const problem = store.getProblem(id);
     if (!problem) return reply.code(404).send({ error: 'Problem not found' });
@@ -208,7 +208,7 @@ export async function problemRoutes(app: FastifyInstance) {
   /** Re-run derived hidden-test cross-validation — same key fallback as above.
    *  A problem with a pasted reference solution needs NO key at all: the
    *  user's own validated solution is the oracle. */
-  app.post('/api/problems/:id/enrich-rebuild', async (req, reply) => {
+  app.post('/problems/:id/enrich-rebuild', async (req, reply) => {
     const { id } = req.params as { id: string };
     const problem = store.getProblem(id);
     if (!problem) return reply.code(404).send({ error: 'Problem not found' });
@@ -219,7 +219,7 @@ export async function problemRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.get('/api/problems', async () => ({
+  app.get('/problems', async () => ({
     problems: store.listProblems().map((p) => ({
       id: p.id,
       title: p.title,

@@ -41,7 +41,7 @@ const memory: FeedbackEntry[] = [];
 export async function feedbackRoutes(app: FastifyInstance) {
   // Fastify's default JSON body limit is 1MB; base64 screenshots blow past that.
   // 30MB covers up to 4 × ~6MB data URLs with JSON overhead.
-  app.post('/api/feedback', { bodyLimit: 30_000_000 }, async (req, reply) => {
+  app.post('/feedback', { bodyLimit: 30_000_000 }, async (req, reply) => {
     const parsed = feedbackRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'Invalid feedback payload' });

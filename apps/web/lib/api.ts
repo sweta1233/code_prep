@@ -320,3 +320,26 @@ export async function runSubmission(payload: {
     }, 120_000),
   );
 }
+
+/* ---- developer portal: self-serve API keys ---- */
+
+export interface SelfServeKeyResponse {
+  ok: boolean;
+  id: string;
+  apiKey: string;
+  dailyLimit: number;
+  note: string;
+}
+
+/** Exchange email + app name for a quota-capped /api/v1 key. Shown once —
+ *  the server stores only its hash, so a lost key is a revoked key. */
+export async function requestSelfServeKey(email: string, appName: string): Promise<SelfServeKeyResponse> {
+  return orThrow(
+    await fetchTimeout(`${API_URL}/api/keys/self-serve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      // 'website' is a honeypot hidden from the UI — bots fill it, humans don't
+      body: JSON.stringify({ email, appName, website: '' }),
+    }, 15_000),
+  );
+}

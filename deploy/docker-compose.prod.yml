@@ -43,6 +43,7 @@ services:
       DATABASE_URL: postgres://codeprep:${CODEPREP_DB_PW}@db:5432/codeprep
       ALLOWED_ORIGIN: ${ALLOWED_ORIGIN}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      FREE_KEY_DAILY_LIMIT: ${FREE_KEY_DAILY_LIMIT:-100}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
       GROQ_VISION_MODEL: ${GROQ_VISION_MODEL:-qwen/qwen3.8-27b}

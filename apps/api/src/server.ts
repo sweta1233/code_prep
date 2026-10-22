@@ -14,7 +14,7 @@ import { submissionRoutes } from './routes/submissions.js';
 import { feedbackRoutes } from './routes/feedback.js';
 import { statsRoutes } from './routes/stats.js';
 import { keyRoutes } from './routes/keys.js';
-import { loadKeys, verifyKey } from './modules/apiKeys.js';
+import { consumeQuota, loadKeys, verifyKey } from './modules/apiKeys.js';
 import { openapiSpec } from './openapi.js';
 import { BEETLE_STATEMENT, CURATED_PROBLEM_ID, validateCuratedHarness } from './seed/curatedBeetle.js';
 
@@ -76,11 +76,22 @@ await app.register(
     v1.addHook('onRequest', async (req, reply) => {
       const auth = String(req.headers.authorization ?? '');
       const key = auth.startsWith('Bearer ') ? auth.slice(7).trim() : String(req.headers['x-api-key'] ?? '').trim();
-      if (!key || !(await verifyKey(key))) {
+      const info = key ? await verifyKey(key) : null;
+      if (!info) {
         return reply.code(401).send({
           error: 'Missing or invalid API key',
-          hint: 'Send Authorization: Bearer <apiKey>. Mint one: POST /api/keys with x-admin-token. Docs: /api/docs',
+          hint: 'Send Authorization: Bearer <apiKey>. Get one free: codeprep-gules.vercel.app/developers. Docs: /api/docs',
         });
+      }
+      // Per-key daily quota (self-serve keys are capped; admin keys are not).
+      const quota = consumeQuota(info);
+      if (!quota.allowed) {
+        return reply.code(429).send({
+          error: `Daily limit of ${info.dailyLimit} requests reached for this key — it resets at midnight UTC.`,
+        });
+      }
+      if (Number.isFinite(quota.remaining)) {
+        reply.header('x-key-requests-remaining', String(quota.remaining));
       }
     });
     await v1.register(apiRoutes);

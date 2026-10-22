@@ -48,9 +48,14 @@ CREATE TABLE IF NOT EXISTS api_keys (
   id text PRIMARY KEY,
   key_hash text NOT NULL UNIQUE,
   label text NOT NULL DEFAULT 'default',
+  email text,
+  daily_limit integer,
   created_at timestamptz NOT NULL DEFAULT now(),
   last_used_at timestamptz
 );
+-- self-serve portal columns (idempotent — keeps pre-existing tables current)
+ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS email text;
+ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS daily_limit integer;
 `;
 
 export async function initDb(): Promise<boolean> {

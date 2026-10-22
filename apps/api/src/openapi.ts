@@ -188,6 +188,31 @@ for (const [path, def] of Object.entries(operations)) {
   paths[`/api/v1${path}`] = keyed;
 }
 
+// key management — lives only under /api, never mirrored into the keyed v1 surface
+paths['/api/keys/self-serve'] = {
+  post: {
+    tags: ['Keys'],
+    summary: 'Create a free API key (developer portal — no signup, shown once)',
+    description: 'Rate limited to 5 requests/hour/IP. The returned key carries a daily request quota; exceeded quota answers 429 on /api/v1/*.',
+    requestBody: {
+      required: true,
+      content: json({
+        type: 'object',
+        required: ['email', 'appName'],
+        properties: {
+          email: { type: 'string', format: 'email' },
+          appName: { type: 'string', minLength: 2, maxLength: 60 },
+        },
+      }),
+    },
+    responses: {
+      200: { content: json({ type: 'object', example: { ok: true, id: 'key_ab12cd34', apiKey: 'cpk_xxx…', dailyLimit: 100, note: 'Shown only once.' } }) },
+      400: { description: 'Invalid payload' },
+      429: { description: 'Portal rate limit exceeded' },
+    },
+  },
+};
+
 export const openapiSpec = {
   openapi: '3.0.3',
   info: {
@@ -195,9 +220,9 @@ export const openapiSpec = {
     version: '1.0.0',
     description:
       'AI-powered competitive-programming judge as a cloud service: turn a problem statement into a full workspace, then execute and judge code in a sandboxed Judge0 runner.\n\n' +
-      '**Auth:** the `/api/v1/*` surface requires `Authorization: Bearer <apiKey>` (create keys at `POST /api/keys` with your admin token). ' +
+      '**Auth:** the `/api/v1/*` surface requires `Authorization: Bearer <apiKey>`. Get a free key in 10 seconds at [codeprep-gules.vercel.app/developers](https://codeprep-gules.vercel.app/developers) (or `POST /api/keys/self-serve`). ' +
       'The `/api/*` surface is keyless and powers the web app.\n\n' +
-      '**Limits:** 30 requests/min/IP. Max code submission body follows Judge0 256 MB memory / per-problem time limits.',
+      '**Limits:** 30 requests/min/IP; free keys are capped at 100 requests/day (429 beyond, `x-key-requests-remaining` header tracks it). Max code submission follows Judge0 256 MB memory / per-problem time limits.',
   },
   servers: [{ url: '/', description: 'This server' }],
   components: {
@@ -209,6 +234,7 @@ export const openapiSpec = {
     { name: 'Meta', description: 'Health, stats, feedback' },
     { name: 'Problems', description: 'Generate and fetch problem workspaces' },
     { name: 'Judging', description: 'Execute and judge submissions' },
+    { name: 'Keys', description: 'API key self-service' },
   ],
   paths,
 };

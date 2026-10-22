@@ -19,7 +19,7 @@ CodePrep turns a raw problem statement (pasted text or screenshots) into a full 
 - **Percentiles that mean something** — time/memory beats-% computed against real accepted runs per problem + language.
 - **Result caching** — identical (source, language, test) triples never re-execute.
 - **Bring-your-own AI key** — no server-wide API bill; users can paste their own (free) Groq key per problem.
-- **Public REST API** — everything the web app does is available programmatically behind Bearer-key auth at `/api/v1`.
+- **Public REST API** — everything the web app does is available programmatically behind Bearer-key auth at `/api/v1`, with a self-serve key portal (Groq-style: no signup, key shown once, daily quota).
 
 ## Architecture
 
@@ -93,7 +93,8 @@ The API reads `apps/api/.env` locally; production reads `deploy/.env` (see `depl
 | `DATABASE_URL` | Postgres for write-through persistence (unset ⇒ in-memory mode) |
 | `GROQ_API_KEY` | optional server-wide AI fallback key |
 | `ALLOWED_ORIGIN` | CORS lockdown to the deployed frontend origin |
-| `ADMIN_TOKEN` | protects `/api/keys` (API key management) |
+| `ADMIN_TOKEN` | protects `POST/GET/DELETE /api/keys` (admin key management) |
+| `FREE_KEY_DAILY_LIMIT` | daily request cap for self-serve portal keys (default 100) |
 | `DISABLED_LANGUAGES` | e.g. `java` on hosts that can't sandbox the JVM |
 | `SMTP_*` / `FEEDBACK_TO` | feedback email delivery |
 
@@ -114,12 +115,12 @@ Current deployment: Azure VM (Ubuntu 24.04, 2 vCPU / 8 GB) · `codeprep-app.cent
 
 ## Public API
 
-The whole platform is API-first — mint a key once, then call it from anywhere:
+The whole platform is API-first — grab a free key at **[/developers](https://codeprep-gules.vercel.app/developers)** (no signup, no card), drop it in your `.env`, call from anywhere:
 
 ```bash
-# create a key (once, with your admin token)
-curl -X POST https://<host>/api/keys -H "x-admin-token: $ADMIN_TOKEN" \
-     -H "content-type: application/json" -d '{"label":"my-app"}'
+# free self-serve key (100 req/day, shown once, hash-only storage)
+curl -X POST https://<host>/api/keys/self-serve \
+     -H "content-type: application/json" -d '{"email":"you@project.dev","appName":"my-dsa-bot"}'
 
 # judge a submission
 curl -X POST https://<host>/api/v1/submissions \
@@ -133,6 +134,8 @@ Interactive reference with try-it-out: **`/api/docs`** · machine-readable contr
 |---|---|---|
 | `/api/*` | none (CORS-locked) | the web app |
 | `/api/v1/*` | `Authorization: Bearer <key>` | third-party integrations |
+
+Self-serve keys are capped at 100 requests/day (429 beyond, tracked via the `x-key-requests-remaining` header); admin-minted keys via `POST /api/keys` + `x-admin-token` are unlimited.
 
 Core endpoints: `POST /problems/generate` (statement → workspace), `GET /problems/:id`, `POST /submissions` (run/submit + verdicts + probes + percentiles), `GET /stats`, `POST /feedback`.
 

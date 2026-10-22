@@ -15,6 +15,8 @@ services:
   caddy:
     image: caddy:2
     restart: unless-stopped
+    environment:
+      API_DOMAIN: ${API_DOMAIN}
     ports:
       - '80:80'
       - '443:443'
@@ -40,6 +42,7 @@ services:
       JUDGE0_API_KEY: '' # auth off — judge0 is internal-network only
       DATABASE_URL: postgres://codeprep:${CODEPREP_DB_PW}@db:5432/codeprep
       ALLOWED_ORIGIN: ${ALLOWED_ORIGIN}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
       GROQ_VISION_MODEL: ${GROQ_VISION_MODEL:-qwen/qwen3.8-27b}
@@ -112,4 +115,4 @@ volumes:
   caddy_config:
   codeprep_pg_data:
   judge0_pg_data:
-  judge0_redis_data
+  judge0_redis_data:

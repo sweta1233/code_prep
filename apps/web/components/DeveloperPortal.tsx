@@ -14,7 +14,7 @@ function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) 
   return (
     <button
       type="button"
-      className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-white/10"
+      className="rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/10"
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text);
@@ -86,7 +86,7 @@ export default function DeveloperPortal() {
       </div>
 
       <div className="relative mx-auto max-w-3xl px-5 py-10 sm:py-14">
-        <Link href="/" className="text-sm text-slate-400 transition hover:text-slate-200">
+        <Link href="/" className="inline-flex items-center py-1.5 text-sm text-slate-400 transition hover:text-slate-200">
           ← back to CodePrep
         </Link>
 
@@ -141,7 +141,7 @@ export default function DeveloperPortal() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@project.dev"
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-indigo-400/60"
+                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-3 text-base text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-indigo-400/60"
                 />
               </label>
               <label className="block text-sm">
@@ -154,7 +154,7 @@ export default function DeveloperPortal() {
                   value={appName}
                   onChange={(e) => setAppName(e.target.value)}
                   placeholder="my-dsa-bot"
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-indigo-400/60"
+                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-3 text-base text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-indigo-400/60"
                 />
               </label>
             </div>

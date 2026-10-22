@@ -339,14 +339,14 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
   const verdict = result ? VERDICT_META[result.verdict] ?? VERDICT_META.IE : null;
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden">
+    <div className="flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden">
       {/* top bar */}
       <header className="flex items-center justify-between border-b border-white/10 bg-panel px-4 py-2.5">
-        <Link href="/" className="flex items-center gap-2 text-sm font-bold">
+        <Link href="/" className="flex shrink-0 items-center gap-2 text-sm font-bold">
           <span className="grid h-7 w-7 place-items-center rounded-lg bg-gradient-to-br from-fuchsia-500 to-cyan-400 text-black">⚡</span>
           Code<span className="gradient-text">Prep</span>
         </Link>
-        <div className="flex items-center gap-3 text-xs text-slate-400">
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-2 text-xs text-slate-400 sm:gap-3">
           <FeedbackSupport small />
           <HealthDot />
           {result?.mock && (
@@ -354,14 +354,16 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
               local executor
             </span>
           )}
-          <span className="rounded-full border border-white/10 px-2.5 py-0.5">TL {p.timeLimitSecs}s · {p.comparator}</span>
-          {p.difficulty && <span className="rounded-full border border-fuchsia-500/30 bg-fuchsia-500/10 px-2.5 py-0.5 text-fuchsia-300">{p.difficulty}</span>}
+          {/* TL/comparator detail hides on phones — it was clipping the difficulty chip off-screen */}
+          <span className="hidden whitespace-nowrap rounded-full border border-white/10 px-2.5 py-0.5 sm:inline">TL {p.timeLimitSecs}s · {p.comparator}</span>
+          {p.difficulty && <span className="whitespace-nowrap rounded-full border border-fuchsia-500/30 bg-fuchsia-500/10 px-2.5 py-0.5 text-fuchsia-300">{p.difficulty}</span>}
         </div>
       </header>
 
-      <div ref={containerRef} className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row" style={{ ['--split' as string]: `${splitPct}%` } as React.CSSProperties}>
-        {/* problem panel */}
-        <aside className="w-full lg:w-[var(--split)] h-[45vh] lg:h-auto shrink-0 min-w-0 overflow-y-auto overflow-x-hidden border-b lg:border-b-0 lg:border-r border-white/10 bg-panel/60 p-6 break-words">
+      <div ref={containerRef} className="flex flex-col lg:min-h-0 lg:flex-1 lg:flex-row lg:overflow-hidden" style={{ ['--split' as string]: `${splitPct}%` } as React.CSSProperties}>
+        {/* problem panel — on phones it flows in natural height and the whole
+            page scrolls; on desktop it is the fixed side panel with inner scroll */}
+        <aside className="w-full min-w-0 shrink-0 break-words border-b bg-panel/60 p-6 lg:h-auto lg:w-[var(--split)] lg:overflow-y-auto lg:overflow-x-hidden lg:border-b-0 lg:border-r border-white/10">
           <motion.h1 initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="text-2xl font-bold">
             {p.title}
           </motion.h1>
@@ -516,14 +518,14 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
         </div>
 
         {/* editor + results */}
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ink">
+        <main className="flex h-[65vh] min-w-0 flex-col overflow-hidden bg-ink lg:h-auto lg:min-h-0 lg:flex-1">
           <div className="flex flex-wrap items-center justify-between gap-y-2 border-b border-white/10 px-4 py-2">
             <div className="flex gap-1.5">
               {visibleLanguages.map((l) => (
                 <button
                   key={l.key}
                   onClick={() => setLang(l.key)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition sm:px-3 sm:py-1.5 ${
                     lang === l.key ? 'bg-gradient-to-r from-fuchsia-600/40 to-cyan-500/30 text-white ring-1 ring-fuchsia-400/40' : 'text-slate-400 hover:bg-white/5'
                   }`}
                 >
@@ -583,7 +585,7 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
                 onClick={() => execute('run')}
                 disabled={running !== null}
                 title="Run examples (Ctrl+Enter)"
-                className="rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-5 py-1.5 text-sm font-bold text-cyan-300 transition hover:bg-cyan-500/20 disabled:opacity-40"
+                className="rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-5 py-2.5 text-sm font-bold text-cyan-300 transition hover:bg-cyan-500/20 disabled:opacity-40 sm:py-1.5"
               >
                 {running === 'run' ? 'Running…' : '▶ Run'}
               </button>
@@ -591,7 +593,7 @@ export default function WorkspaceClient({ problemId }: { problemId: string }) {
                 onClick={() => execute('submit')}
                 disabled={running !== null}
                 title="Submit full pool (Ctrl+Shift+Enter)"
-                className="rounded-xl bg-gradient-to-r from-fuchsia-600 to-cyan-500 px-5 py-1.5 text-sm font-bold text-white shadow-lg shadow-fuchsia-500/25 transition hover:-translate-y-px disabled:opacity-40"
+                className="rounded-xl bg-gradient-to-r from-fuchsia-600 to-cyan-500 px-5 py-2.5 text-sm font-bold text-white shadow-lg shadow-fuchsia-500/25 transition hover:-translate-y-px disabled:opacity-40 sm:py-1.5"
               >
                 {running === 'submit' ? 'Judging…' : '↑ Submit'}
               </button>

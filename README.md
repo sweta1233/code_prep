@@ -174,3 +174,4 @@ node scripts/verify-tier6-generators.mjs
 ---
 
 Built as a self-hosted alternative to hosted-code-runner learning platforms — real sandboxing, honest tests, zero per-submission cost.
+# code_prep
